@@ -1,0 +1,52 @@
+name: Build APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "main" ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Unpack project
+        run: unzip -q Clawd_with_cloud_build.zip -d project
+
+      - name: Fix Kotlin frameCallback
+        run: |
+          python3 - <<'PY'
+          import re
+          p = "project/Clawd/app/src/main/java/com/example/clawd/OverlayService.kt"
+          s = open(p, encoding="utf-8").read()
+          pat = re.compile(r"private val frameCallback = Choreographer\.FrameCallback \{ frameTimeNanos ->\s*step\(frameTimeNanos\)\s*Choreographer\.getInstance\(\)\.postFrameCallback\(frameCallback\)\s*\}")
+          rep = "private val frameCallback: Choreographer.FrameCallback = object : Choreographer.FrameCallback { override fun doFrame(frameTimeNanos: Long) { step(frameTimeNanos); Choreographer.getInstance().postFrameCallback(this) } }"
+          s2, n = pat.subn(rep, s)
+          assert n == 1, "block not found"
+          open(p, "w", encoding="utf-8").write(s2)
+          PY
+          grep -n "frameCallback: Choreographer" project/Clawd/app/src/main/java/com/example/clawd/OverlayService.kt
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Build debug APK
+        working-directory: project/Clawd
+        run: gradle :app:assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Clawd-debug-apk
+          path: project/Clawd/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
